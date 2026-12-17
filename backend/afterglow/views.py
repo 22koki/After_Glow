@@ -125,8 +125,11 @@ def universe_detail(request, pk):
     universe = accessible_universe(request, pk)
     owner = is_owner(request, universe)
     if request.method == "GET":
+        fields = UniverseSerializer(universe).data
+        if not owner:
+            fields["memory_count"] = universe.memories.filter(approved=True).count()
         return Response({
-            **UniverseSerializer(universe).data,
+            **fields,
             "is_owner": owner,
             "can_contribute": can_contribute(request, universe)
                 and (owner or universe.allow_guest_posts),
@@ -191,7 +194,7 @@ def moderate_memory(request, pk):
     if action == "approve":
         item.approved = True
         item.save(update_fields=["approved"])
-        return Response(MemorySerializer(item).data)
+        return Response(MemorySerializer(item, context={"is_owner": True}).data)
     if action == "reject":
         attachment = item.attachment
         item.delete()
