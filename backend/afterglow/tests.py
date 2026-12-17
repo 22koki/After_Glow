@@ -1,4 +1,3 @@
-import hashlib
 import tempfile
 from datetime import timedelta
 
@@ -54,14 +53,13 @@ class AfterglowAPITests(APITestCase):
         self.guest()
         self.assertEqual(len(self.client.get(self.base + "memories/").data), 1)
 
-    def test_future_capsule_never_reveals_content(self):
-        self.owner()
-        capsule = Memory.objects.create(
+    def test_future_capsule_never_reveals_content_to_guest(self):
+        self.guest()
+        Memory.objects.create(
             universe=self.universe, title="Surprise", story="Private until tomorrow",
             kind="note", author_name="Alex", approved=True,
             unlock_at=timezone.now() + timedelta(days=1),
         )
-        self.client.credentials()
         response = self.client.get(self.base + "memories/")
         self.assertEqual(response.data[0]["title"], "A sealed memory")
         self.assertEqual(response.data[0]["story"], "")
@@ -171,3 +169,70 @@ class SharingAndEditingTests(APITestCase):
         self.assertEqual(self.client.get(self.base).status_code, 404)
         self.client.credentials(HTTP_X_UNIVERSE_INVITE=self.write_key)
         self.assertEqual(self.client.get(self.base).status_code, 200)
+
+
+class MemoryPrivacyTests(APITestCase):
+    def setUp(self):
+        self.owner = get_user_model().objects.create_user(username="sky@example.com")
+        self.universe = Universe.objects.create(owner=self.owner, title="December")
+        self.view = self.universe.issue_invite()
+        self.write = self.universe.issue_invite("contribute")
+        self.base = f"/api/universes/{self.universe.id}/"
+        self.client.credentials(HTTP_X_UNIVERSE_INVITE=self.view)
+
+    def test_guest_count_is_scoped_to_approved_memories(self):
+        Memory.objects.create(universe=self.universe, title="Pending", story="Review me")
+        res = self.client.get(self.base)
+        self.assertEqual(res.data["memory_count"], 0)
+        self.assertFalse(res.data["can_contribute"])
+        self.assertIn("no-store", res["Cache-Control"])
+        self.assertIn("private", res["Cache-Control"])
+
+    def test_capsule_releases_attachment_to_guests_only_when_due(self):
+        with tempfile.TemporaryDirectory() as temp, override_settings(MEDIA_ROOT=temp):
+            item = Memory.objects.create(
+                universe=self.universe, title="A song", story="Birthday",
+                kind="audio", approved=True, unlock_at=timezone.now() + timedelta(days=1),
+                attachment=SimpleUploadedFile("voice.mp3", b"ID3test"),
+            )
+            url = f"/api/memories/{item.id}/media/"
+            self.assertEqual(self.client.get(url).status_code, 404)
+            self.assertIsNone(self.client.get(self.base + "memories/").data[0]["media_url"])
+            item.unlock_at = timezone.now() - timedelta(seconds=1)
+            item.save()
+            data = self.client.get(self.base + "memories/").data[0]
+            self.assertFalse(data["locked"])
+            self.assertEqual(data["media_url"], url)
+            response = self.client.get(data["media_url"])
+            self.assertEqual(b"".join(response.streaming_content), b"ID3test")
+            self.universe.issue_invite()
+            self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_guest_posts_can_be_closed_without_blocking_readers(self):
+        self.universe.allow_guest_posts = False
+        self.universe.save()
+        self.client.credentials(HTTP_X_UNIVERSE_INVITE=self.write)
+        self.assertFalse(self.client.get(self.base).data["can_contribute"])
+        self.assertEqual(self.client.post(self.base + "memories/", {
+            "title": "New", "story": "Story"
+        }).status_code, 403)
+
+    def test_past_capsules_and_invalid_audio_are_rejected(self):
+        self.client.force_authenticate(self.owner)
+        url = self.base + "memories/"
+        res = self.client.post(url, {
+            "title": "Old", "story": "Old story",
+            "unlock_at": (timezone.now() - timedelta(days=2)).isoformat(),
+        }, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("unlock_at", res.data)
+        res = self.client.post(url, {
+            "title": "Invalid", "kind": "audio",
+            "attachment": SimpleUploadedFile("sound.ogg", b"wrong", content_type="audio/ogg"),
+        }, format="multipart")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("attachment", res.data)
+
+    def test_development_server_never_serves_backend_files(self):
+        for path in ("/backend/db.sqlite3", "/config/settings.py", "/private_uploads/"):
+            self.assertEqual(self.client.get(path).status_code, 404)

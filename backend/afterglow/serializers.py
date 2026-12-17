@@ -12,7 +12,7 @@ from .models import Memory, Universe
 class RegisterSerializer(serializers.Serializer):
     name = serializers.CharField(min_length=2, max_length=80)
     email = serializers.EmailField(max_length=150)
-    password = serializers.CharField(write_only=True, min_length=8)
+    password = serializers.CharField(write_only=True, min_length=8, trim_whitespace=False)
 
     def validate_password(self, value):
         try:
@@ -34,7 +34,14 @@ class UniverseSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "memory_count"]
 
 
-class MemoryCreateSerializer(serializers.ModelSerializer):
+class CapsuleSerializer(serializers.ModelSerializer):
+    def validate_unlock_at(self, value):
+        if value and value <= timezone.now():
+            raise serializers.ValidationError("Choose a future date and time.")
+        return value
+
+
+class MemoryCreateSerializer(CapsuleSerializer):
     class Meta:
         model = Memory
         fields = ["title", "story", "kind", "attachment", "author_name", "unlock_at"]
@@ -68,7 +75,7 @@ class MemoryCreateSerializer(serializers.ModelSerializer):
                         if image.format != allowed[extension]:
                             raise ValueError("Mismatched format")
                         image.verify()
-                except (UnidentifiedImageError, OSError, ValueError):
+                except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
                     raise serializers.ValidationError({"attachment": "This is not a valid image file."})
                 finally:
                     attachment.seek(0)
@@ -82,6 +89,21 @@ class MemoryCreateSerializer(serializers.ModelSerializer):
                 }
                 if extension not in allowed_audio or declared_type not in allowed_audio[extension]:
                     raise serializers.ValidationError({"attachment": "Upload MP3, M4A, WAV, WEBM or OGG audio."})
+                # Recording APIs supply containers. Reject obvious format mismatches
+                # before storage. This does not replace scanning or transcoding.
+                header = attachment.read(16)
+                attachment.seek(0)
+                matches = {
+                    ".mp3": header.startswith(b"ID3") or (
+                        len(header) >= 2 and header[0] == 255 and header[1] & 224 == 224
+                    ),
+                    ".m4a": header[4:8] == b"ftyp",
+                    ".wav": header.startswith(b"RIFF") and header[8:12] == b"WAVE",
+                    ".webm": header.startswith(bytes.fromhex("1a45dfa3")),
+                    ".ogg": header.startswith(b"OggS"),
+                }
+                if not matches[extension]:
+                    raise serializers.ValidationError({"attachment": "Invalid audio file."})
         return attrs
 
 
@@ -116,7 +138,7 @@ class MemorySerializer(serializers.ModelSerializer):
         return f"/api/memories/{obj.id}/media/"
 
 
-class MemoryEditSerializer(serializers.ModelSerializer):
+class MemoryEditSerializer(CapsuleSerializer):
     class Meta:
         model = Memory
         fields = ["title", "story", "author_name", "unlock_at"]
