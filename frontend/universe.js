@@ -1,3 +1,4 @@
+import { examples as demo } from './examples.js'
 import { request, session } from './api.js'
 import { sampleAudio } from './sound.js'
 import { drawSpace } from './sky.js'
@@ -20,48 +21,6 @@ import {
   countDown,
 } from './ui.js'
 
-const demo = [
-  {
-    title: 'First light',
-    story:
-      'We woke up at five to watch the sun come up over the lake. You brought two cups and forgot the coffee.',
-    kind: 'photo',
-    created_at: '2026-06-10',
-    author_name: 'Nia',
-  },
-  {
-    title: 'Our song',
-    story:
-      'Eight notes from the music box you found at the market. I still know exactly when the last one lands.',
-    kind: 'audio',
-    created_at: '2026-03-14',
-    author_name: 'Leo',
-  },
-  {
-    title: 'A sealed letter',
-    kind: 'note',
-    locked: true,
-    unlock_at: new Date(Date.now() + 864003500).toISOString(),
-    created_at: '2026-02-18',
-    author_name: 'Nia',
-  },
-  {
-    title: 'The long way home',
-    kind: 'note',
-    story:
-      'We missed our turn outside Naivasha. You pulled over, spread the blanket on the bonnet and pointed out Orion. I stopped looking at the map.',
-    created_at: '2026-01-28',
-    author_name: 'Leo',
-  },
-  {
-    title: 'Midnight pancakes',
-    kind: 'note',
-    story:
-      'The first one stuck to the pan. The second landed on the floor. We ate the third standing by the window, sharing one fork.',
-    created_at: '2025-12-20',
-    author_name: 'Nia',
-  },
-].map((m, i) => ({ ...m, id: String(i), approved: true, sample: true }))
 const types = { note: 'Letter', audio: 'Voice note', photo: 'Photo' }
 const glyph = (m) => (m.locked ? 'lock' : m.kind)
 const stamp = (m) =>
@@ -72,7 +31,7 @@ const heading = (m) =>
   m.locked ? 'Time capsule' : m.sample && m.kind === 'audio' ? 'Music box' : types[m.kind]
 const demoDetails = {
   title: 'Under the same stars',
-  description: 'A little collection of our favourite firsts.',
+  description: 'Nia & Leo · Our first year together, from a walk in Westlands to a sunrise in Naivasha.',
   occasion: 'anniversary',
 }
 
@@ -98,7 +57,7 @@ function readMemory(items, index, options = {}) {
     `<article class="reader">
     <div class="overline">${icon(glyph(m))} ${heading(m)}${m.approved ? '' : ' · Pending review'}</div>
     <h2 id="dialog-title">${html(m.title)}</h2>
-    <div class="byline">${html(m.author_name)} · ${when(m.created_at)}</div>
+    <div class="byline">${html(m.author_name)} · ${when(m.created_at)}${m.place ? ' · ' + html(m.place) : ''}</div>
     ${m.locked ? `${stamp(m)}<p>Opens ${when(m.unlock_at, true)}${owner ? ' · Only you can preview this memory.' : ''}</p>` : ''}
     ${showMedia ? '<div class="media">Loading…</div>' : ''}
     <p class="story">${html(m.story)}</p>
@@ -135,9 +94,9 @@ function readMemory(items, index, options = {}) {
     const area = $('.media')
     async function load() {
       const tag = document.createElement(m.kind === 'photo' ? 'img' : 'audio')
-      if (m.kind === 'photo') tag.alt = m.title
+      if (m.kind === 'photo') tag.alt = m.alt || m.title
       else tag.controls = true
-      if (m.sample && m.kind === 'photo') tag.src = './dawn.svg'
+      if (m.sample && m.kind === 'photo') tag.src = m.photo
       else {
         const file = m.sample
           ? sampleAudio()
@@ -184,14 +143,14 @@ function readMemory(items, index, options = {}) {
 
 // Eight large targets per sky keep touch areas separate. The timeline always shows all.
 const points = [
-  [21, 22],
-  [79, 68],
-  [44, 84],
-  [69, 15],
-  [14, 60],
-  [88, 35],
-  [39, 38],
-  [58, 57],
+  [18, 19],
+  [83, 72],
+  [44, 85],
+  [65, 11],
+  [12, 60],
+  [88, 36],
+  [43, 40],
+  [61, 60],
 ]
 export async function openUniverse(id, invite, signal) {
   const sample = !id
@@ -241,6 +200,7 @@ export async function openUniverse(id, invite, signal) {
       <section id="timeline">
         <div class="heading"><h2>Memory <em>timeline</em></h2><div class="actions">
         ${detail.is_owner ? '<select aria-label="Show memories" id="filter"><option value="all">All memories</option><option value="pending">Pending review</option><option value="locked">Time capsules</option></select>' : ''}
+        ${sample ? '<select aria-label="Show memories" id="filter"><option value="all">All memories</option><option value="photo">Photos</option><option value="audio">Audio</option><option value="note">Letters</option><option value="locked">Time capsules</option></select>' : ''}
         <select aria-label="Timeline order" id="order"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select>
         </div></div>
         <div id="memories"></div>
@@ -275,6 +235,8 @@ export async function openUniverse(id, invite, signal) {
           button.disabled = false
         }
       }
+    }
+    if (detail.is_owner || sample) {
       $('#filter').value = filter
       $('#filter').onchange = (e) => {
         filter = e.target.value
@@ -294,16 +256,22 @@ export async function openUniverse(id, invite, signal) {
     })
   }
   function timeline() {
-    const list = items.filter((m) => filter === 'all' || (filter === 'pending' ? !m.approved : m.locked))
+    const list = items.filter(
+      (m) =>
+        filter === 'all' ||
+        (filter === 'pending' && !m.approved) ||
+        (filter === 'locked' && m.locked) ||
+        (sample && filter === m.kind && !m.locked),
+    )
     if (order === 'oldest') list.reverse()
     const target = $('#memories')
     target.innerHTML = list.length
       ? list
           .map(
             (m, i) => `<button class="entry" data-memory="${i}">
-      <span class="type">${icon(glyph(m), 21)}</span>
+      ${m.sample && m.photo ? `<img class="entry-photo" src="${m.photo}" alt="${html(m.alt)}" width="762" height="506">` : `<span class="type">${icon(glyph(m), 21)}</span>`}
       <span class="entry-text"><small>${when(m.created_at)} · ${heading(m)} ${!m.approved ? '· Pending review' : ''}</small>
-      <strong>${html(m.title)}</strong><small>${html(m.author_name)}</small></span>${stamp(m)}
+      <strong>${html(m.title)}</strong><small>${html(m.author_name)}${m.place ? ' · ' + html(m.place) : ''}</small></span>${stamp(m)}
       ${icon('up', 18)}</button>`,
           )
           .join('')
@@ -315,7 +283,9 @@ export async function openUniverse(id, invite, signal) {
     const n = items.length,
       pending = items.filter((m) => !m.approved).length
     $('.hint').textContent =
-      (sample ? 'Fictional memories. ' : '') +
+      (sample
+        ? `${items.length} fictional memories · ${items.filter((m) => m.photo).length} photos. `
+        : '') +
       (n
         ? 'Select a star to open a memory.'
         : detail.can_contribute
@@ -338,8 +308,8 @@ export async function openUniverse(id, invite, signal) {
           (
             m,
             i,
-          ) => `<button class="memory-star" style="left:${points[i][0]}%;top:${points[i][1]}%;animation-delay:${i * 45}ms" data-memory="${start + i}" aria-label="${html(m.title)}">
-      <i>${icon(glyph(m), 17)}</i><span>${html(m.title)}</span></button>`,
+          ) => `<button class="memory-star${m.sample && m.photo ? ' photo-star' : ''}" style="left:${points[i][0]}%;top:${points[i][1]}%;animation-delay:${i * 45}ms" data-memory="${start + i}" aria-label="${html(m.title)}">
+      <i>${m.sample && m.photo ? `<img src="${m.photo}" alt="" width="762" height="506">` : icon(glyph(m), 17)}</i><span>${html(m.title)}</span></button>`,
         )
         .join('')
     connect(stars, items)

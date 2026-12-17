@@ -1,3 +1,4 @@
+import { previewPrints } from './examples.js'
 import { session, request } from './api.js'
 import { drawSpace } from './sky.js'
 import { universeForm } from './forms.js'
@@ -34,16 +35,7 @@ function landing(how) {
     <div class="art">
       ${world()}
       <div class="orbit-lines" aria-hidden="true"></div>
-      ${[
-        ['photo', 'First light'],
-        ['audio', 'Our song'],
-        ['lock', 'A sealed letter'],
-      ]
-        .map(
-          ([glyph, title], index) =>
-            `<button class="sample sample-${index}" data-sample="${index}" aria-label="Open example memory, ${title}"><i>${icon(glyph, 17)}</i><span>${title}</span></button>`,
-        )
-        .join('')}
+      ${previewPrints()}
     </div>
     <div class="hero-tools"><a href="#/how" class="scroll-link">${icon('down', 17)} Scroll to discover</a>${themePicker()}</div>
   </section>
